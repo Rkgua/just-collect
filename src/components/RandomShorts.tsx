@@ -2,22 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import type { VideoPlayer, VideoSource } from 'expo-video';
+import type { VideoPlayer } from 'expo-video';
 import { Button, C, Icon, IconButton } from './ui';
 import { FavoriteVideo } from './FavoriteVideo';
 import { PlayerLayer } from './PlayerLayer';
 import { usePlayerFullscreen } from '../hooks/usePlayerFullscreen';
-import { fetchParts, fetchStream } from '../services/bilibili';
+import { useEpisodePlayback } from '../hooks/useEpisodePlayback';
+import { EpisodePicker } from './EpisodePicker';
 import { createRandomFavorites, swipeDirection } from '../services/randomFavorites';
 import { errorMessage } from '../lib/format';
-import type { Folder, Video, VideoPart } from '../types';
+import type { Folder, Video } from '../types';
 type PlayerRef = { current: VideoPlayer | null };
 
 function ShortClip({
-  video,
-  allowed,
-  folderId,
-  session,
+  playback,
   autoNext,
   playerRef,
   onNext,
@@ -26,10 +24,7 @@ function ShortClip({
   rate,
   onRate,
 }: {
-  video: Video;
-  allowed: Video[];
-  folderId: string;
-  session: string;
+  playback: ReturnType<typeof useEpisodePlayback>;
   autoNext: boolean;
   playerRef: PlayerRef;
   onNext: () => void;
@@ -38,65 +33,26 @@ function ShortClip({
   rate: number;
   onRate: (rate: number) => void;
 }) {
-  const [parts, setParts] = useState<VideoPart[]>([]);
-  const [partIndex, setPartIndex] = useState(0);
-  const [source, setSource] = useState<VideoSource | null>(null);
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
-  const allowedRef = useRef(allowed);
-  allowedRef.current = allowed;
-  useEffect(() => {
-    const abort = new AbortController();
-    setParts([]);
-    setPartIndex(0);
-    setSource(null);
-    setError('');
-    fetchParts(video, allowedRef.current, folderId, session, abort.signal)
-      .then((value) => {
-        if (!abort.signal.aborted) setParts(value);
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(errorMessage(e));
-      });
-    return () => abort.abort();
-  }, [video.id, folderId, session, revision]);
-  const part = parts[partIndex];
-  useEffect(() => {
-    if (!part) return;
-    const abort = new AbortController();
-    setSource(null);
-    setError('');
-    fetchStream(video, part.cid, allowedRef.current, folderId, session, abort.signal)
-      .then((value) => {
-        if (!abort.signal.aborted) setSource(value);
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(errorMessage(e));
-      });
-    return () => abort.abort();
-  }, [video.id, part?.cid, folderId, session, revision]);
+  const { source, title, error, retry, openPicker, pickerOpen, nextPart } = playback;
   function ended() {
     if (!autoNext) return;
-    if (partIndex < parts.length - 1) {
-      setSource(null);
-      setPartIndex((index) => index + 1);
-    } else onNext();
+    if (nextPart) nextPart();
+    else onNext();
   }
   return (
     <View style={StyleSheet.absoluteFill}>
       {source ? (
         <FavoriteVideo
-          key={`${part?.cid}:${revision}`}
           source={source}
-          title={video.title}
+          title={title}
           shorts
           fullscreen={fullscreen}
           onFullscreen={onFullscreen}
           onNext={onNext}
-          onRetry={() => {
-            setSource(null);
-            setRevision((value) => value + 1);
-          }}
+          onNextPart={nextPart}
+          onEpisodes={openPicker}
+          pickerOpen={pickerOpen}
+          onRetry={retry}
           style={StyleSheet.absoluteFill}
           onEnd={ended}
           playerRef={playerRef}
@@ -122,29 +78,15 @@ function ShortClip({
             onPress={() => onFullscreen(false)}
           />
         )}
-        {parts.length > 1 && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="切换短视频分P"
-            style={s.textTool}
-            onPress={() => {
-              setSource(null);
-              setPartIndex((index) => (index + 1) % parts.length);
-            }}
-          >
-            <Icon name="albums-outline" size={16} color="#CBD2E1" />
-            <Text style={s.toolText}>
-              P{partIndex + 1}/{parts.length}
-            </Text>
+        {!source && openPicker && (
+          <Pressable accessibilityRole="button" onPress={openPicker} style={s.textTool}>
+            <Text style={s.toolText}>选集</Text>
           </Pressable>
         )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="重试当前短视频"
-          onPress={() => {
-            setSource(null);
-            setRevision((value) => value + 1);
-          }}
+          onPress={retry}
           style={s.textTool}
         >
           <Icon name="reload" size={16} color="#CBD2E1" />
@@ -298,135 +240,148 @@ export function RandomShorts({
 
   const canPrevious = position > 0;
   const showVideo = current && !picking && !error && !message;
+  const playback = useEpisodePlayback(showVideo ? current : undefined, history, scopeId, session);
+  const { pickerOpen, closePicker } = playback;
   return (
-    <PlayerLayer onBack={() => (fullscreen ? changeFullscreen(false) : onClose())}>
+    <PlayerLayer
+      onBack={() => (pickerOpen ? closePicker() : fullscreen ? changeFullscreen(false) : onClose())}
+    >
       <SafeAreaView
         style={s.root}
         edges={fullscreen ? ['left', 'right', 'bottom'] : ['top', 'left', 'right', 'bottom']}
       >
         <StatusBar style="light" hidden={fullscreen} />
-        <View testID="random-shorts-gesture-area" style={s.stage} {...pan.panHandlers}>
-          {fullscreen && !showVideo && (
-            <View style={s.top}>
-              <IconButton
-                name="chevron-back"
-                label="退出全屏"
-                dark
-                onPress={() => changeFullscreen(false)}
-              />
-            </View>
-          )}
-          {showVideo ? (
-            <ShortClip
-              key={`${round}:${position}:${current.id}`}
-              video={current}
-              allowed={history}
-              folderId={scopeId}
-              session={session}
-              autoNext={autoNext}
-              rate={rate}
-              onRate={onRate}
-              playerRef={playerRef}
-              onNext={() => void next()}
-              fullscreen={fullscreen}
-              onFullscreen={changeFullscreen}
-            />
-          ) : (
-            <View style={s.center}>
-              {picking ? (
-                <>
-                  <ActivityIndicator size="large" color={C.pink} />
-                  <Text style={s.hint}>随机翻开一条收藏…</Text>
-                </>
-              ) : (
-                <>
-                  <Icon
-                    name={error ? 'cloud-offline-outline' : 'sparkles-outline'}
-                    color={C.pink}
-                    size={40}
-                  />
-                  <Text accessibilityRole="alert" style={s.hint}>
-                    {error || message || '这里暂时没有可播放的收藏。'}
-                  </Text>
-                  <View style={s.retry}>
-                    <Button
-                      secondary
-                      onPress={() => {
-                        if (!hasMore && !error) setRound((value) => value + 1);
-                        else void next();
-                      }}
-                    >
-                      {!hasMore && !error ? '重新随机一轮' : '继续随机'}
-                    </Button>
-                  </View>
-                </>
-              )}
-            </View>
-          )}
-          <View pointerEvents="box-none" style={[s.top, fullscreen && { display: 'none' }]}>
-            <IconButton
-              name="chevron-down"
-              label="退出短视频模式"
-              dark
-              onPress={() => {
-                pause();
-                onClose();
-              }}
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={s.eyebrow}>随机刷 · 仅限已选收藏</Text>
-              <Text numberOfLines={1} style={s.scope}>
-                {scopeTitle}
-              </Text>
-            </View>
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel="短视频自动连播"
-              accessibilityState={{ checked: autoNext }}
-              onPress={() => onAutoNext(!autoNext)}
-              style={s.auto}
-            >
-              <Icon name="repeat" size={20} color={autoNext ? C.pink : '#7D879C'} />
-              <Text style={[s.autoText, autoNext && { color: C.pink }]}>连播</Text>
-            </Pressable>
-          </View>
-          <View pointerEvents="box-none" style={[s.footer, fullscreen && { display: 'none' }]}>
-            {orientationError ? <Text style={s.toast}>{orientationError}</Text> : null}
-            {toast ? (
-              <Text accessibilityRole="alert" style={s.toast}>
-                {toast}
-              </Text>
-            ) : null}
-            {showVideo && (
-              <View pointerEvents="none">
-                <Text style={s.badge}>只刷收藏 · 本轮第 {position + 1} 条</Text>
-                <Text numberOfLines={2} style={s.title}>
-                  {current.title}
-                </Text>
-                <Text numberOfLines={1} style={s.author}>
-                  UP 主 · {current.author} /{' '}
-                  {folders.find((folder) => folder.id === current.folderId)?.title}
-                </Text>
+        <View style={s.stage}>
+          <View testID="random-shorts-gesture-area" style={s.stage} {...pan.panHandlers}>
+            {fullscreen && !showVideo && (
+              <View style={s.top}>
+                <IconButton
+                  name="chevron-back"
+                  label="退出全屏"
+                  dark
+                  onPress={() => changeFullscreen(false)}
+                />
               </View>
             )}
-            <View style={s.navigation}>
-              <IconButton
-                name="chevron-up"
-                label="上一条收藏短视频"
-                dark
-                disabled={!canPrevious || picking}
-                onPress={previous}
+            {showVideo ? (
+              <ShortClip
+                key={`${round}:${position}:${current.id}`}
+                playback={playback}
+                autoNext={autoNext}
+                rate={rate}
+                onRate={onRate}
+                playerRef={playerRef}
+                onNext={() => void next()}
+                fullscreen={fullscreen}
+                onFullscreen={changeFullscreen}
               />
-              <Text style={s.swipeHint}>上滑随机换一条 · 下滑回看</Text>
+            ) : (
+              <View style={s.center}>
+                {picking ? (
+                  <>
+                    <ActivityIndicator size="large" color={C.pink} />
+                    <Text style={s.hint}>随机翻开一条收藏…</Text>
+                  </>
+                ) : (
+                  <>
+                    <Icon
+                      name={error ? 'cloud-offline-outline' : 'sparkles-outline'}
+                      color={C.pink}
+                      size={40}
+                    />
+                    <Text accessibilityRole="alert" style={s.hint}>
+                      {error || message || '这里暂时没有可播放的收藏。'}
+                    </Text>
+                    <View style={s.retry}>
+                      <Button
+                        secondary
+                        onPress={() => {
+                          if (!hasMore && !error) setRound((value) => value + 1);
+                          else void next();
+                        }}
+                      >
+                        {!hasMore && !error ? '重新随机一轮' : '继续随机'}
+                      </Button>
+                    </View>
+                  </>
+                )}
+              </View>
+            )}
+            <View pointerEvents="box-none" style={[s.top, fullscreen && { display: 'none' }]}>
               <IconButton
                 name="chevron-down"
-                label="下一条随机收藏"
+                label="退出短视频模式"
                 dark
-                disabled={picking}
-                onPress={() => void next()}
+                onPress={() => {
+                  pause();
+                  onClose();
+                }}
               />
+              <View style={{ flex: 1 }}>
+                <Text style={s.eyebrow}>随机刷 · 仅限已选收藏</Text>
+                <Text numberOfLines={1} style={s.scope}>
+                  {scopeTitle}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityLabel="短视频自动连播"
+                accessibilityState={{ checked: autoNext }}
+                onPress={() => onAutoNext(!autoNext)}
+                style={s.auto}
+              >
+                <Icon name="repeat" size={20} color={autoNext ? C.pink : '#7D879C'} />
+                <Text style={[s.autoText, autoNext && { color: C.pink }]}>连播</Text>
+              </Pressable>
+            </View>
+            <View pointerEvents="box-none" style={[s.footer, fullscreen && { display: 'none' }]}>
+              {orientationError ? <Text style={s.toast}>{orientationError}</Text> : null}
+              {toast ? (
+                <Text accessibilityRole="alert" style={s.toast}>
+                  {toast}
+                </Text>
+              ) : null}
+              {showVideo && (
+                <View pointerEvents="none">
+                  <Text style={s.badge}>只刷收藏 · 本轮第 {position + 1} 条</Text>
+                  <Text numberOfLines={2} style={s.title}>
+                    {playback.openPicker ? `${current.title} · ${playback.title}` : current.title}
+                  </Text>
+                  <Text numberOfLines={1} style={s.author}>
+                    UP 主 · {current.author} /{' '}
+                    {folders.find((folder) => folder.id === current.folderId)?.title}
+                  </Text>
+                </View>
+              )}
+              <View style={s.navigation}>
+                <IconButton
+                  name="chevron-up"
+                  label="上一条收藏短视频"
+                  dark
+                  disabled={!canPrevious || picking}
+                  onPress={previous}
+                />
+                <Text style={s.swipeHint}>上滑随机换一条 · 下滑回看</Text>
+                <IconButton
+                  name="chevron-down"
+                  label="下一条随机收藏"
+                  dark
+                  disabled={picking}
+                  onPress={() => void next()}
+                />
+              </View>
             </View>
           </View>
+          {current && pickerOpen && (
+            <EpisodePicker
+              video={current}
+              parts={playback.parts}
+              partIndex={playback.partIndex}
+              fullscreen={fullscreen}
+              onSelect={playback.selectPart}
+              onClose={closePicker}
+            />
+          )}
         </View>
       </SafeAreaView>
     </PlayerLayer>

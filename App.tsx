@@ -935,7 +935,7 @@ function AppContent() {
                 />
               </View>
               <Text style={s.aboutName}>just-collect</Text>
-              <Text style={s.aboutVersion}>v1.3.0 · 一个小小的专注空间</Text>
+              <Text style={s.aboutVersion}>v1.4.0 · 一个小小的专注空间</Text>
               <Text style={s.aboutCopy}>
                 独立第三方客户端，与哔哩哔哩无关联。{'\n'}视频与收藏数据来自 B
                 站，遵循原有访问权限。

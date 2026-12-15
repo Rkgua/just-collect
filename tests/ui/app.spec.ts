@@ -167,6 +167,7 @@ test('playback speed preserves pitch and survives switching videos and viewing m
   await page.getByRole('button', { name: '开始播放', exact: true }).click();
   const media = page.locator('video');
   await expect(media).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '选集', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '调整播放倍速' }).click();
   await page.getByRole('button', { name: '设置 2 倍速', exact: true }).click();
   await expect
@@ -486,7 +487,104 @@ test('custom player gestures, temporary speed, fullscreen controls and locking',
   await expect(page.getByRole('button', { name: '关闭播放器' })).toBeVisible();
 });
 
-async function playableFavorites(page: Page) {
+test('92-part course supports direct selection, current row, retry and fullscreen next', async ({
+  page,
+}) => {
+  const requests = await playableFavorites(page, 92);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const picker = page.getByTestId('episode-picker');
+  const media = page.locator('video');
+  await page.goto('/');
+  await button('开始播放').click();
+  await button('调整播放倍速').click();
+  await button('设置 1.25 倍速').click();
+  await button('选集').click();
+  await expect(button('选集 P1 章节 1').getByText('章节 1', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(243, 106, 145)',
+  );
+  await button('选集 P3 章节 3').click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByText(/UP 主 .*P3\s+章节 3/)).toBeVisible();
+  await button('横屏全屏播放').click();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await button('选集').click();
+  await expect(button('选集 P3 章节 3')).toBeInViewport();
+  await page.screenshot({ path: 'artifacts/episode-landscape.png' });
+  await button('收起选集').click({ position: { x: 50, y: 90 } });
+  await expect(button('退出全屏')).toBeVisible();
+  await button('选集').click();
+  await button('选集 P3 章节 3').click();
+  expect(requests).toEqual(['123:123001', '123:123003']);
+  await button('选集').click();
+  await page.mouse.move(720, 240);
+  await page.mouse.wheel(0, 5000);
+  await button('选集 P91 章节 91').click();
+  await expect(button('重试本集')).toBeVisible();
+  await button('重试本集').click();
+  await expect(page.getByText(/^P91\s+章节 91$/).first()).toBeVisible();
+  await expect.poll(() => media.evaluate((el: HTMLVideoElement) => el.playbackRate)).toBe(1.25);
+  await button('下一集').click();
+  await button('选集').click();
+  await expect(button('选集 P92 章节 92')).toBeInViewport();
+  await expect(button('选集 P92 章节 92').getByText('章节 92', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(243, 106, 145)',
+  );
+  await button('关闭选集').click();
+  await button('全屏下一个视频').click();
+  await expect.poll(() => requests.at(-1)).toBe('456:456001');
+  expect(requests).toEqual([
+    '123:123001',
+    '123:123003',
+    '123:123091',
+    '123:123091',
+    '123:123092',
+    '456:456001',
+  ]);
+});
+
+test('shorts can scroll episodes and auto-advance without changing the random pick', async ({
+  page,
+}) => {
+  const requests = await playableFavorites(page, 92);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto('/');
+  await button('进入短视频随机模式').click();
+  await page.getByRole('switch', { name: '短视频自动连播' }).click();
+  await button('选集').click();
+  const first = requests[0]!.split(':')[0];
+  await page.screenshot({ path: 'artifacts/episode-portrait.png' });
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: 180, y: 760 }],
+  });
+  for (let y = 750; y > 440; y -= 20) {
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: 180, y }],
+    });
+  }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('episode-picker')).toBeVisible();
+  await button('选集 P12 章节 12').click();
+  await expect(page.locator('video')).toHaveCount(1);
+  await button('横屏全屏播放').click();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page
+    .locator('video')
+    .evaluate((el: HTMLVideoElement) => el.dispatchEvent(new Event('ended')));
+  await expect.poll(() => requests.at(-1)).toBe(`${first}:${first}013`);
+  await button('选集').click();
+  await expect(button('选集 P13 章节 13')).toBeInViewport();
+  await button('选集 P14 章节 14').click();
+  await expect(button('退出全屏')).toBeVisible();
+  expect(requests).toEqual(['001', '012', '013', '014'].map((part) => `${first}:${first}${part}`));
+});
+
+async function playableFavorites(page: Page, partCount = 1) {
+  const requests: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem(
       'favonly.library.v1',
@@ -531,6 +629,10 @@ async function playableFavorites(page: Page) {
   });
   await page.route('https://api.bilibili.com/**', (route) => {
     const url = new URL(route.request().url());
+    const aid = Number(url.searchParams.get('aid'));
+    const request = `${url.searchParams.get('avid')}:${url.searchParams.get('cid')}`;
+    const failOnce = request === '123:123091' && !requests.includes(request);
+    if (url.pathname.endsWith('/playurl')) requests.push(request);
     const data = url.pathname.endsWith('/resource/list')
       ? {
           info: { id: 999, title: '播放测试', media_count: 2, upper: { name: 'me' } },
@@ -545,11 +647,17 @@ async function playableFavorites(page: Page) {
           has_more: false,
         }
       : url.pathname.endsWith('/pagelist')
-        ? [{ cid: Number(url.searchParams.get('aid')), page: 1, part: '正片', duration: 30 }]
-        : { durl: [{ url: 'https://media.test/clip.wav' }] };
+        ? Array.from({ length: partCount }, (_, i) => ({
+            cid: aid * 1000 + i + 1,
+            page: i + 1,
+            part: `章节 ${i + 1}`,
+            duration: 30,
+          }))
+        : { durl: failOnce ? [] : [{ url: 'https://media.test/clip.wav' }] };
     return route.fulfill({
       json: { code: 0, data },
       headers: { 'access-control-allow-origin': '*' },
     });
   });
+  return requests;
 }

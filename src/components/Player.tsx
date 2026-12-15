@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,15 +10,15 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { VideoSource } from 'expo-video';
 import { StatusBar } from 'expo-status-bar';
 import { C, Icon, IconButton } from './ui';
 import { errorMessage } from '../lib/format';
-import { fetchParts, fetchStream } from '../services/bilibili';
+import { useEpisodePlayback } from '../hooks/useEpisodePlayback';
+import { EpisodePicker } from './EpisodePicker';
 import { FavoriteVideo } from './FavoriteVideo';
 import { PlayerLayer } from './PlayerLayer';
 import { usePlayerFullscreen } from '../hooks/usePlayerFullscreen';
-import type { Preferences, Video, VideoPart } from '../types';
+import type { Preferences, Video } from '../types';
 
 export function Player({
   initialVideo,
@@ -47,12 +47,21 @@ export function Player({
   const viewport = useWindowDimensions();
   const [height, setHeight] = useState(viewport.height);
   const [video, setVideo] = useState(initialVideo);
-  const [parts, setParts] = useState<VideoPart[]>([]);
-  const [partIndex, setPartIndex] = useState(0);
-  const [source, setSource] = useState<VideoSource | null>(null);
-  const [error, setError] = useState('');
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const {
+    parts,
+    partIndex,
+    source,
+    error,
+    retry,
+    title,
+    selectPart,
+    nextPart,
+    pickerOpen,
+    openPicker,
+    closePicker,
+  } = useEpisodePlayback(video, videos, folderId, session);
   const [message, setMessage] = useState('');
-  const [revision, setRevision] = useState(0);
   const [advancing, setAdvancing] = useState(false);
   const allowed = useRef(videos);
   allowed.current = videos;
@@ -67,46 +76,21 @@ export function Player({
     };
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setParts([]);
-    setPartIndex(0);
-    setSource(null);
-    setError('');
+  function chooseEpisode(index: number) {
+    if (navigating.current) return;
     setMessage('');
-    fetchParts(video, allowed.current, folderId, session, controller.signal)
-      .then((p) => {
-        if (!controller.signal.aborted) setParts(p);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorMessage(e));
-      });
-    return () => controller.abort();
-  }, [video.id, folderId, session, revision]);
+    selectPart(index);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
 
-  const part = parts[partIndex];
-  useEffect(() => {
-    if (!part) return;
-    const controller = new AbortController();
-    setSource(null);
-    setError('');
-    fetchStream(video, part.cid, allowed.current, folderId, session, controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted) setSource(value);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorMessage(e));
-      });
-    return () => controller.abort();
-  }, [video.id, part?.cid, folderId, session, revision]);
+  function reload() {
+    setMessage('');
+    retry();
+  }
 
   function select(next: Video) {
     if (!next.available || navigating.current || next.id === video.id) return;
     activeRequest.current++;
-    setSource(null);
-    setParts([]);
-    setPartIndex(0);
-    setError('');
     setMessage('');
     setVideo(next);
   }
@@ -132,9 +116,6 @@ export function Player({
           ? candidates[Math.floor(Math.random() * candidates.length)]
           : queue[index + direction];
       if (next) {
-        setSource(null);
-        setParts([]);
-        setPartIndex(0);
         setVideo(next);
       } else
         setMessage(
@@ -157,14 +138,14 @@ export function Player({
       setMessage('播放结束，自动连播已关闭。');
       return;
     }
-    if (partIndex < parts.length - 1) {
-      setSource(null);
-      setPartIndex((i) => i + 1);
-    } else void advance(1);
+    if (nextPart) nextPart();
+    else void advance(1);
   }
 
   return (
-    <PlayerLayer onBack={() => (fullscreen ? changeFullscreen(false) : onClose())}>
+    <PlayerLayer
+      onBack={() => (pickerOpen ? closePicker() : fullscreen ? changeFullscreen(false) : onClose())}
+    >
       <SafeAreaView
         style={s.root}
         edges={fullscreen ? ['left', 'right', 'bottom'] : ['top', 'left', 'right', 'bottom']}
@@ -182,22 +163,22 @@ export function Player({
             <Icon name="shield-checkmark-outline" color={C.pink} size={22} />
           </View>
           <ScrollView
+            ref={scroll}
             scrollEnabled={!fullscreen}
             contentContainerStyle={[s.body, fullscreen && { maxWidth: '100%', height }]}
           >
             {source ? (
               <FavoriteVideo
-                key={`${video.id}:${part?.cid}:${revision}`}
                 source={source}
                 onEnd={ended}
-                title={video.title}
+                title={title}
                 fullscreen={fullscreen}
                 onFullscreen={changeFullscreen}
                 onNext={() => void advance(1)}
-                onRetry={() => {
-                  setSource(null);
-                  setRevision((value) => value + 1);
-                }}
+                onNextPart={nextPart}
+                onEpisodes={advancing ? undefined : openPicker}
+                pickerOpen={pickerOpen}
+                onRetry={reload}
                 style={fullscreen ? { width: '100%', height } : s.screen}
                 rate={preferences.playbackRate ?? 1}
                 onRate={(playbackRate) => onPreferences({ ...preferences, playbackRate })}
@@ -211,7 +192,29 @@ export function Player({
                     <ActivityIndicator color={C.pink} size="large" />
                   )}
                   <Text style={s.hint}>{error || '正在获取 B 站视频…'}</Text>
+                  {!!error && (
+                    <View style={s.inline}>
+                      <Pressable accessibilityRole="button" onPress={reload} style={s.reload}>
+                        <Text style={s.pillText}>重试本集</Text>
+                      </Pressable>
+                      {openPicker && (
+                        <Pressable accessibilityRole="button" onPress={openPicker} style={s.reload}>
+                          <Text style={s.pillText}>选集</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
                 </View>
+                {fullscreen && (
+                  <View style={{ position: 'absolute', top: 6, left: 10 }}>
+                    <IconButton
+                      dark
+                      name="chevron-back"
+                      label="退出全屏"
+                      onPress={() => changeFullscreen(false)}
+                    />
+                  </View>
+                )}
               </View>
             )}
             <View style={[s.details, fullscreen && { display: 'none' }]}>
@@ -223,7 +226,7 @@ export function Player({
               <Text style={s.title}>{video.title}</Text>
               <Text style={s.author}>
                 UP 主 · {video.author}
-                {parts.length > 1 ? `  /  P${partIndex + 1} ${part?.part ?? ''}` : ''}
+                {parts.length > 1 ? `  /  ${title}` : ''}
               </Text>
               <View style={s.controls}>
                 <IconButton
@@ -233,14 +236,7 @@ export function Player({
                   onPress={() => void advance(-1)}
                   disabled={advancing}
                 />
-                <Pressable
-                  accessibilityRole="button"
-                  style={s.reload}
-                  onPress={() => {
-                    setSource(null);
-                    setRevision((v) => v + 1);
-                  }}
-                >
+                <Pressable accessibilityRole="button" style={s.reload} onPress={reload}>
                   <Icon name="reload" size={16} color="#CBD0DC" />
                   <Text style={{ color: '#CBD0DC', fontSize: 13 }}>重新加载</Text>
                 </Pressable>
@@ -278,11 +274,8 @@ export function Player({
                       <Pressable
                         accessibilityRole="button"
                         key={p.cid}
-                        onPress={() => {
-                          if (index === partIndex) return;
-                          setSource(null);
-                          setPartIndex(index);
-                        }}
+                        onPress={() => chooseEpisode(index)}
+                        disabled={advancing}
                         style={[s.part, index === partIndex && s.activePart]}
                       >
                         <Text
@@ -345,6 +338,16 @@ export function Player({
               )}
             </View>
           </ScrollView>
+          {pickerOpen && (
+            <EpisodePicker
+              video={video}
+              parts={parts}
+              partIndex={partIndex}
+              fullscreen={fullscreen}
+              onSelect={chooseEpisode}
+              onClose={closePicker}
+            />
+          )}
         </View>
       </SafeAreaView>
     </PlayerLayer>

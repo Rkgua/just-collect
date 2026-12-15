@@ -4,11 +4,11 @@
 
 使用 React Native、Expo 和 TypeScript 编写的 B 站收藏视频客户端，面向 Android / iOS。只有收藏视频、收藏夹和设置三个页面，视频来源始终限定在你指定的收藏夹。
 
-[下载 Android APK v1.3.0](https://github.com/Rkgua/just-collect/releases/tag/v1.3.0) · [播放器实现说明](docs/player-reference.md)
+[下载 Android APK v1.4.0](https://github.com/Rkgua/just-collect/releases/download/v1.4.0/just-collect-1.4.0-arm64.apk) · [更新说明与校验文件](https://github.com/Rkgua/just-collect/releases/tag/v1.4.0) · [播放器实现说明](docs/player-reference.md)
 
 软件名和项目 / 仓库名为 `just-collect`，使用用户提供的粉色电视图标，原图保存在 `assets/logo.png`，`npm run icons` 可重新生成桌面图标及 Android 自适应、圆形和主题图标。应用内首页、关于页与 Web 图标同步使用该图片。
 
-当前版本为 1.3.0，安装包名称为 `just-collect-1.3.0-arm64.apk`，在 [GitHub Releases](https://github.com/Rkgua/just-collect/releases) 下载，适用于 Android 7.0 及以上的 ARM64 手机。内置应用代码，无需 Expo Go 或开发服务器。沿用旧版签名与应用标识，可覆盖安装并保留已连接收藏夹和登录设置。使用测试签名，对应 SHA-256 校验文件位于同一 Release。
+当前版本为 1.4.0。安装包 `just-collect-1.4.0-arm64.apk` 适用于 Android 7.0 及以上的 ARM64 手机，无需 Expo Go 或开发服务器。沿用旧版测试签名与应用标识，可覆盖安装并保留已连接收藏夹和登录设置。历史版本可在 [GitHub Releases](https://github.com/Rkgua/just-collect/releases) 下载。
 
 ## 启动
 
@@ -51,6 +51,8 @@ npm start
 
 普通播放和短视频播放使用同一套自定义播放器，交互参考 B 站公开工程和操作介绍，具体来源和对应实现见 [播放器参考说明](docs/player-reference.md)。
 
+- 播放多分 P 视频时，轻点画面，在倍速旁点「选集」。竖屏从底部打开，横屏在右侧展开。两列列表会定位并高亮当前集，点其他集直接播放，点当前集保留进度。普通模式和短视频模式都支持。
+- 横屏「下一集」先播放下一分 P，最后一集才切换到下一条收藏。加载失败可重试当前集。选集范围限于同一条收藏视频的分 P，不会载入 UP 主合集中的其他视频。
 - 单击画面显示 / 隐藏控制条，双击播放 / 暂停；播放中控制条会自动隐藏。
 - 播放时长按画面临时至少 2× 加速，松手恢复保存的倍速，不把临时速度写入设置。
 - 左右滑动预览进度，松手提交；移动到上方两个角落松手可取消。进度条支持拖动，并显示缓冲位置。
@@ -58,7 +60,7 @@ npm start
 - 横屏左侧上下滑动调整应用窗口亮度，右侧调整当前视频音量；锁屏按钮暂时禁用画面手势，解锁后恢复。
 - 倍速支持 0.5×、0.75×、1×、1.25×、1.5×、2×、2.5×、3×，保持音调；换片、切换模式和重启后保留选择。
 
-退出横屏或关闭播放器会恢复原旋转设置和窗口亮度。亮度不修改系统全局设置。进入后台会暂停，回到应用后可继续播放。Android 返回键先退出横屏，再关闭播放器。
+退出横屏或关闭播放器会恢复原旋转设置和窗口亮度。亮度不修改系统全局设置。进入后台会暂停，回到应用后可继续播放。Android 返回键依次收起选集、退出横屏、关闭播放器。
 
 删除连接只会移除本机收藏夹记录，不会修改 B 站收藏。
 
@@ -135,6 +137,6 @@ npx expo export --platform android --output-dir artifacts/android-export
 
 这是独立第三方客户端，不是 B 站官方应用。收藏和播放使用 B 站现有 Web 接口，接口变动、风控、地区、登录状态及视频权限均可能影响可用性。不绕过付费、会员或私密权限。当前播放器使用单段 MP4；受限试看、无 MP4 返回或多段媒体会显示明确提示。未实现离线下载、DASH 音视频合流或播放进度跨次恢复。
 
-已验证公开收藏夹列表和一条有效视频的分 P、MP4 / CDN 访问（HTTP 206）。29 项单元测试覆盖本人账号验证、私密收藏夹标识、拒绝响应、汇总范围、随机分页、去重、手势阈值和失败重试；6 项浏览器 UI 测试覆盖汇总分页、原有播放流程、短视频触屏上滑、历史回看、限定范围、连播偏好，以及实际媒体元素的倍速和音调保持状态。浏览器使用模拟收藏接口和本地合成 PCM 媒体。另在 Android 14 x86_64 模拟器中安装同源码的对应架构测试包，导入公开收藏夹并实际播放两条视频，验证点击暂停、上滑换片、下滑回看、后台暂停和返回键退出，未发现 AndroidRuntime 或 ReactNativeJS 错误。此前也已确认官方手机号 / 密码登录页面和原生未登录检测正常。手机交付文件为 ARM64 APK。实际私密账号登录、验证码和内容读取仍需账号本人在手机上验证，测试不使用用户真实凭证。
+已验证公开收藏夹列表和一条有效视频的分 P、MP4 / CDN 访问（HTTP 206）。29 项单元测试覆盖本人账号验证、私密收藏夹标识、拒绝响应、汇总范围、随机分页、去重、手势阈值和失败重试；8 项浏览器 UI 测试覆盖 92 集列表定位、横屏选集与重试、短视频选集和连播、汇总分页、原有播放流程、短视频触屏上滑、历史回看、限定范围、连播偏好，以及实际媒体元素的倍速和音调保持状态。浏览器使用模拟收藏接口和本地合成 PCM 媒体。另在 Android 14 x86_64 模拟器中安装同源码的对应架构测试包，导入公开收藏夹并实际播放两条视频，验证点击暂停、上滑换片、下滑回看、后台暂停和返回键退出，未发现 AndroidRuntime 或 ReactNativeJS 错误。此前也已确认官方手机号 / 密码登录页面和原生未登录检测正常。手机交付文件为 ARM64 APK。实际私密账号登录、验证码和内容读取仍需账号本人在手机上验证，测试不使用用户真实凭证。
 
 参考：[Expo Video](https://docs.expo.dev/versions/latest/sdk/video/)、[Expo SecureStore](https://docs.expo.dev/versions/latest/sdk/securestore/)、[you-get 的 B 站接口实现](https://github.com/soimort/you-get/blob/develop/src/you_get/extractors/bilibili.py)。

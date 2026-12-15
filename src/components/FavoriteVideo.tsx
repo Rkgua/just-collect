@@ -26,7 +26,10 @@ type Props = {
   onEnd: () => void;
   fullscreen: boolean;
   onFullscreen: (value: boolean) => void;
-  onNext?: () => void;
+  onNext: () => void;
+  onNextPart?: () => void;
+  onEpisodes?: () => void;
+  pickerOpen: boolean;
   onRetry?: () => void;
   shorts?: boolean;
   playerRef?: { current: VideoPlayer | null };
@@ -70,6 +73,9 @@ export function FavoriteVideo(props: Props) {
     fullscreen,
     onFullscreen,
     onNext,
+    onNextPart,
+    onEpisodes,
+    pickerOpen,
     onRetry,
     shorts,
     playerRef,
@@ -164,10 +170,15 @@ export function FavoriteVideo(props: Props) {
     if (!isPlaying) setControls(true);
   }, [isPlaying]);
   useEffect(() => {
-    if (!controls || !isPlaying || panel || preview !== null) return;
+    if (!controls || !isPlaying || panel || pickerOpen || preview !== null) return;
     const timer = setTimeout(() => setControls(false), 3500);
     return () => clearTimeout(timer);
-  }, [controls, isPlaying, panel, preview, fullscreen, locked]);
+  }, [controls, isPlaying, panel, preview, fullscreen, locked, pickerOpen]);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    setControls(true);
+    setPanel(false);
+  }, [pickerOpen]);
   useEffect(() => {
     setControls(true);
     setLocked(false);
@@ -395,7 +406,7 @@ export function FavoriteVideo(props: Props) {
           <Text style={s.hudText}>{hud}</Text>
         </View>
       )}
-      {controls && !locked && (
+      {controls && !locked && !pickerOpen && (
         <>
           {fullscreen && (
             <View style={s.top}>
@@ -469,17 +480,18 @@ export function FavoriteVideo(props: Props) {
                   }}
                 />
               )}
-              {fullscreen && onNext && (
+              {fullscreen && (
                 <Tool
                   icon="play-skip-forward"
-                  label={shorts ? '全屏下一条随机收藏' : '全屏下一个视频'}
-                  onPress={onNext}
+                  label={onNextPart ? '下一集' : shorts ? '全屏下一条随机收藏' : '全屏下一个视频'}
+                  onPress={onNextPart ?? onNext}
                 />
               )}
-              <Text style={s.clock}>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={s.clock}>
                 {duration(position)} <Text style={s.total}>/ {duration(length)}</Text>
               </Text>
               <View style={{ flex: 1 }} />
+              {onEpisodes && <Tool label="选集" text="选集" onPress={onEpisodes} />}
               <Tool
                 label="调整播放倍速"
                 text={`${rate}×`}
@@ -537,7 +549,7 @@ export function FavoriteVideo(props: Props) {
           )}
         </>
       )}
-      {fullscreen && controls && (
+      {fullscreen && controls && !pickerOpen && (
         <View style={s.lock}>
           <Tool
             icon={locked ? 'lock-closed' : 'lock-open-outline'}
@@ -596,7 +608,7 @@ const s = StyleSheet.create({
     gap: 6,
   },
   toolText: { color: '#FFF', fontSize: 12, fontWeight: '600' },
-  clock: { color: '#FFF', fontSize: 11, marginLeft: 5 },
+  clock: { color: '#FFF', fontSize: 11, marginLeft: 5, flexShrink: 1 },
   total: { color: '#9FA8B8' },
   progressTouch: { height: 27, justifyContent: 'center' },
   track: { height: 3, backgroundColor: '#FFFFFF40', borderRadius: 2, overflow: 'hidden' },
